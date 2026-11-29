@@ -200,7 +200,7 @@
         <div class="toolbar-left">
             <button class="btn btn-sm btn-outline" onclick="selectAll(true)">全选</button>
             <button class="btn btn-sm btn-outline" onclick="selectAll(false)">全不选</button>
-            <label class="batch-filter" title="只显示还没有填进球、也没有填助攻的进球">
+            <label class="batch-filter" title="只显示还要处理的进球：没填进球、没填助攻，也没被标为“这不是进球”">
                 <input type="checkbox" id="onlyUnlabelled" onchange="setOnlyUnlabelled(this.checked)">
                 只看未标注
             </label>
@@ -571,7 +571,7 @@
     min-width: 0;
 }
 
-/* "只看未标注": the scores that have a scorer or an assist are not shown */
+/* "只看未标注": the scores that are labelled (a name given, or no make) are not shown */
 .score-grid.only-unlabelled .score-card:not(.score-unlabelled) {
     display: none;
 }
@@ -1626,11 +1626,13 @@ function rememberName(name) {
     changeNames([name]);
 }
 
+// A score is labelled once it has a scorer or an assist, or once it is marked as no make: there is
+// no name to give it then. It counts as done, and "只看未标注" leaves it out
 function isLabelled(score) {
-    return !!score.player || score.assists.length > 0;
+    return !score.confirmed || !!score.player || score.assists.length > 0;
 }
 
-// With "只看未标注" on, the cards that have a name are not shown (and not stepped through)
+// With "只看未标注" on, the cards that are labelled are not shown (and not stepped through)
 function isCardShown(score) {
     return !onlyUnlabelled || !isLabelled(score);
 }
@@ -2149,9 +2151,16 @@ function toggleConfirm(id, confirmed) {
     score.confirmed = confirmed;
     const card = document.getElementById(`score-${id}`);
     card.classList.toggle('score-rejected', !confirmed);
+    // No make counts as labelled; a make again, without a name, is one to name again
+    card.classList.toggle('score-unlabelled', !isLabelled(score));
     card.querySelector('.toggle-switch input').checked = confirmed;
     updateCounts();
-    if (id === currentPlayId) updateSnippetButtons();
+    updateLabelProgress();
+    // With "只看未标注" on, it has just left the scores the window steps through, or come back to them
+    if (id === currentPlayId) {
+        showSnippetPosition(score);
+        updateSnippetButtons();
+    }
     saveScores();
 }
 
