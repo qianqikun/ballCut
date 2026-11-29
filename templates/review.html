@@ -362,9 +362,9 @@
                 <!-- One handle for where the clip starts (how many seconds before the make: negative
                      here, up to the make), one for where it ends (after the make). They lie on the
                      same scale, so the track reads as one and the clip always has the make in it -->
-                <input type="range" id="trimMin" class="trim-input" min="-15" max="0" step="0.5" value="-{{ clip_before }}"
+                <input type="range" id="trimMin" class="trim-input" min="-15" max="0" step="0.1" value="-{{ clip_before }}"
                        aria-label="片段起点：进球前多少秒">
-                <input type="range" id="trimMax" class="trim-input" min="0" max="4" step="0.5" value="{{ clip_after }}"
+                <input type="range" id="trimMax" class="trim-input" min="0" max="4" step="0.1" value="{{ clip_after }}"
                        aria-label="片段终点：进球后多少秒">
                 <div class="trim-zero-marker" title="进球瞬间"></div>
             </div>
@@ -926,6 +926,8 @@
     background: rgba(255,255,255,0.1);
     border-radius: 6px;
     margin: 0;
+    touch-action: none;      /* a finger moves the handles; it does not scroll the window */
+    user-select: none;
 }
 .trim-track {
     position: absolute;
@@ -945,24 +947,28 @@
     pointer-events: none;
     box-shadow: 0 0 10px rgba(59,130,246,0.3);
 }
+/* The handles are the two ends of the selection. They are dragged on the control itself (the script:
+   trimPointer), where they are drawn. The two range inputs stay for the keyboard: Tab reaches them
+   and the arrow keys move a handle. They are not shown: drawn by the browser, their buttons did not
+   sit where the handles are (each one spread its own range over the whole control) */
 .trim-input {
     position: absolute;
     top: 0; left: 0;
-    width: 100%; height: 100%;
+    width: 1px; height: 1px;
     margin: 0;
-    -webkit-appearance: none;
-    appearance: none;
-    background: none;
+    opacity: 0;
     pointer-events: none;
 }
-.trim-input::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    pointer-events: auto;
-    width: 24px;
-    height: 36px;
-    background: transparent;
-    cursor: ew-resize;
+
+/* The handle that is being dragged, or whose input has the keyboard focus */
+.trim-control[data-drag="start"] .trim-selection,
+.trim-control[data-focus="start"] .trim-selection {
+    border-left-color: #bfdbfe;
+}
+
+.trim-control[data-drag="end"] .trim-selection,
+.trim-control[data-focus="end"] .trim-selection {
+    border-right-color: #bfdbfe;
 }
 .trim-zero-marker {
     position: absolute; 
@@ -1632,7 +1638,12 @@ function isCardShown(score) {
 function labelsChanged(score) {
     // The card, the playback window and the counts all show the names as they are now
     document.getElementById(`score-${score.id}`).classList.toggle('score-unlabelled', !isLabelled(score));
-    if (score.id === currentPlayId) renderSnippetLabels();
+    if (score.id === currentPlayId) {
+        renderSnippetLabels();
+        showSnippetPosition(score);
+        // With "只看未标注" on, this one has just left the scores the window steps through
+        updateSnippetButtons();
+    }
     updateLabelProgress();
     saveScores();
 }
@@ -1683,6 +1694,8 @@ function makeLabelFields(score) {
 function focusLabelField(score, role) {
     const field = labelFields[score.id] && labelFields[score.id][role];
     if (!field) return;
+    // With "只看未标注" on, the card of a score that just got its first name is gone: on to the next
+    if (!isCardShown(score)) return focusNextLabel(score);
     field.el.scrollIntoView({block: 'center'});
     field.focus();
 }
@@ -1701,6 +1714,11 @@ function updateLabelProgress() {
 function setOnlyUnlabelled(on) {
     onlyUnlabelled = on;
     document.getElementById('scoreGrid').classList.toggle('only-unlabelled', on);
+    // What the playback window steps through and counts has changed with it
+    if (currentScore()) {
+        showSnippetPosition(currentScore());
+        updateSnippetButtons();
+    }
 }
 
 // ── The playback window: watch a clip, name who scored and who assisted, on to the next ────────
@@ -1725,11 +1743,20 @@ function playSnippet(id) {
     openSnippet(scores.findIndex(s => s.id === id));
 }
 
+// "第 12 / 225 个". With "只看未标注" on, counted among the scores that are still shown, so that
+// the number goes down as they are named
+function showSnippetPosition(score) {
+    const shown = scores.filter(isCardShown);
+    const place = shown.indexOf(score);
+    document.getElementById('snippetPosition').textContent = !onlyUnlabelled ? `第 ${scores.indexOf(score) + 1} / ${scores.length} 个`
+        : place < 0 ? '这个刚标注好' : `未标注第 ${place + 1} / ${shown.length} 个`;
+}
+
 function openSnippet(index) {
     const score = scores[index];
     if (!score) return;
     currentPlayId = score.id;
-    document.getElementById('snippetPosition').textContent = `第 ${index + 1} / ${scores.length} 个`;
+    showSnippetPosition(score);
     document.getElementById('snippetBody').scrollTop = 0;     // the next clip starts at the top
     renderSnippetLabels();
     renderSnippetTrim();
@@ -1883,7 +1910,6 @@ function paintTrim() {
     document.getElementById('modalAfterVal').innerText = maxVal.toFixed(1);
 }
 
-// A handle was moved: the clip of this score has its own range from now on
 // A handle was moved: the clip of this score has its own range from now on. The handles cannot
 // cross: one covers the time before the make, the other the time after it
 function onTrimInput() {
@@ -1897,6 +1923,67 @@ function onTrimInput() {
     paintTrim();
     saveScores();
 }
+
+// The handles of the trim control: the two ends of the selection, each taken hold of from a little
+// around where it is drawn. Once taken, the pointer may leave the control: it keeps the handle until
+// it lets go. A click elsewhere on the track does nothing.
+(function trimPointer() {
+    const control = document.querySelector('.trim-control');
+    const start = document.getElementById('trimMin');
+    const end = document.getElementById('trimMax');
+    const REACH = 16;        // how far from a handle, in px, it can still be taken hold of
+    let drag = null;         // {input, offset}: the handle being dragged, and where on it it was taken
+
+    const left = () => control.getBoundingClientRect().left;
+    // The time under the pointer, on the scale both handles lie on
+    const timeAt = event => TRIM.min + (event.clientX - left()) / control.offsetWidth * (TRIM.max - TRIM.min);
+    const timeOf = input => parseFloat(input.value);
+
+    // The handle the pointer is at: the one whose end of the selection is nearer, when that is within
+    // reach. Both ends on the same spot (both at the make): the side of it says which
+    function handleAt(event) {
+        const time = timeAt(event);
+        const toStart = Math.abs(time - timeOf(start)), toEnd = Math.abs(time - timeOf(end));
+        const input = toStart < toEnd || (toStart === toEnd && time <= 0) ? start : end;
+        return Math.min(toStart, toEnd) * control.offsetWidth / (TRIM.max - TRIM.min) <= REACH ? input : null;
+    }
+
+    control.addEventListener('pointerdown', event => {
+        if (!currentScore() || event.button !== 0) return;
+        const input = handleAt(event);
+        if (!input) return;
+        // Taken hold of where it was touched: the handle does not jump to the middle of the pointer
+        drag = {input, offset: timeOf(input) - timeAt(event)};
+        control.dataset.drag = input === start ? 'start' : 'end';
+        control.setPointerCapture(event.pointerId);
+        event.preventDefault();
+    });
+
+    control.addEventListener('pointermove', event => {
+        if (drag) {
+            // In tenths of a second, as the numbers say; not past the make, which lies between the handles
+            const time = Math.max(+drag.input.min, Math.min(+drag.input.max, timeAt(event) + drag.offset));
+            drag.input.value = (Math.round(time * 10) / 10).toFixed(1);
+            onTrimInput();
+        } else if (currentScore()) {
+            control.style.cursor = handleAt(event) ? 'ew-resize' : '';
+        }
+    });
+
+    const release = () => {
+        if (!drag) return;
+        drag = null;
+        delete control.dataset.drag;
+    };
+    control.addEventListener('pointerup', release);
+    control.addEventListener('pointercancel', release);
+    control.addEventListener('lostpointercapture', release);
+
+    for (const input of [start, end]) {
+        input.addEventListener('focus', () => { control.dataset.focus = input === start ? 'start' : 'end'; });
+        input.addEventListener('blur', () => { delete control.dataset.focus; });
+    }
+})();
 
 function closeVideoModal() {
     // Typed but not confirmed when the window is closed with Escape. Before the window goes away:
@@ -2110,10 +2197,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.getElementById('batchName').appendChild(batchPicker.el);
 
+    // A name taken in either field, with the mouse or with Enter, hands the keyboard back to the
+    // window: Enter then goes on to the next clip, as it does elsewhere in the window
     snippetScorer = createNamePicker({
         placeholder: '其他姓名…',
         names: namesForPicker,
         transient: true,
+        blurOnPick: true,
+        onEnter: () => snippetStep(1),
         onChange: name => setScorer(currentScore(), name)
     });
     snippetAssists = createNamePicker({
@@ -2121,6 +2212,8 @@ document.addEventListener('DOMContentLoaded', () => {
         placeholder: '其他姓名…',
         names: namesForPicker,
         transient: true,
+        blurOnPick: true,
+        onEnter: () => snippetStep(1),
         exclude: name => {
             const score = currentScore();
             return !score || name === score.player || score.assists.includes(name);

@@ -18,6 +18,9 @@ function createNamePicker(options) {
     const transient = !!options.transient;
     // Enter that took a name counts as "nothing more to type here": onEnter is called as well
     const advanceOnPick = !!options.advanceOnPick;
+    // Once a name is taken, the field lets go of the keyboard: what is around it takes keys of its
+    // own (a window in which Enter means "on to the next"). Taken with the mouse too
+    const blurOnPick = !!options.blurOnPick;
     const getNames = options.names || function () { return []; };
     const onChange = options.onChange || function () {};
     const onEnter = options.onEnter || null;
@@ -83,17 +86,32 @@ function createNamePicker(options) {
         if (active >= choices.length) active = choices.length - 1;
     }
 
-    function paintList() {
+    function buildList() {
         const list = nameListElement;
         list.innerHTML = '';
         choices.forEach((choice, i) => {
             const row = document.createElement('div');
-            row.className = 'name-option' + (choice.isNew ? ' name-option-new' : '') + (i === active ? ' is-active' : '');
+            row.className = 'name-option' + (choice.isNew ? ' name-option-new' : '');
             row.setAttribute('role', 'option');
-            row.setAttribute('aria-selected', i === active ? 'true' : 'false');
             row.textContent = choice.isNew ? `＋ 新增「${choice.name}」` : choice.name;
-            row.addEventListener('click', () => { take(choice); input.focus(); });
+            row.addEventListener('click', () => {
+                take(choice);
+                if (blurOnPick) input.blur(); else input.focus();
+            });
             list.appendChild(row);
+        });
+        markActive();
+    }
+
+    // Which row the arrow keys point at. The rows themselves stay as they are: they are not made
+    // again each time, as that put new elements under the mouse again and again, and a click then
+    // never reached a row
+    function markActive() {
+        const list = nameListElement;
+        [...list.children].forEach((row, i) => {
+            const on = i === active;
+            row.classList.toggle('is-active', on);
+            row.setAttribute('aria-selected', on ? 'true' : 'false');
         });
         if (active >= 0 && list.children[active]) {
             // The marked name into the visible part of the list (and nothing else: the list may be
@@ -123,7 +141,7 @@ function createNamePicker(options) {
         if (nameListOwner && nameListOwner !== picker) nameListOwner.close();
         nameListOwner = picker;
         nameListElement.classList.remove('hidden');
-        paintList();
+        buildList();
         placeList();
         input.setAttribute('aria-expanded', 'true');
     }
@@ -139,7 +157,7 @@ function createNamePicker(options) {
         if (nameListOwner !== picker) return;
         renderChoices();
         if (!choices.length) return closeList();
-        paintList();
+        buildList();
         placeList();
     }
 
@@ -276,11 +294,12 @@ function createNamePicker(options) {
             if (nameListOwner !== picker) openList();
             if (!choices.length) return;
             active = (active + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
-            paintList();
+            markActive();
         } else if (event.key === 'Enter') {
             event.preventDefault();
             const taken = takeActive() || commitTyped();
             closeList();
+            if (blurOnPick && taken) return input.blur();     // the next Enter belongs to what is around
             if (!taken || advanceOnPick) onEnter && onEnter();
         } else if (event.key === 'Tab') {
             commitTyped();     // what was typed becomes a name; the focus goes where the browser takes it
@@ -333,7 +352,7 @@ function createNamePicker(options) {
         },
         mark(row) {
             active = [...nameListElement.children].indexOf(row);
-            paintList();
+            markActive();
         }
     };
     render();
