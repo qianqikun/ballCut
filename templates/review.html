@@ -381,9 +381,9 @@
         </div>
 
         <div class="snippet-nav">
-            <button class="btn btn-outline btn-sm" id="btnPrevSnippet" onclick="snippetStep(-1)" title="上一个 (←)">‹ 上一个</button>
-            <button class="btn btn-outline btn-sm" id="btnSnippetReject" onclick="rejectSnippet()">✕ 这不是进球</button>
-            <button class="btn btn-outline btn-sm" onclick="replaySnippet()" title="重播这一段 (空格)">▶ 重播</button>
+            <button class="btn btn-outline btn-sm" id="btnPrevSnippet" onclick="snippetStep(-1)" title="上一个 (←)">‹ 上一个 <kbd>←</kbd></button>
+            <button class="btn btn-outline btn-sm" id="btnSnippetReject" onclick="rejectSnippet()" title="取消这个进球的确认，直接看下一个 (X)"><span id="btnSnippetRejectText">✕ 这不是进球</span> <kbd>X</kbd></button>
+            <button class="btn btn-outline btn-sm" onclick="replaySnippet()" title="重播这一段 (空格)">▶ 重播 <kbd>空格</kbd></button>
             <button class="btn btn-primary" id="btnNextSnippet" onclick="snippetStep(1)" title="下一个 (回车)">下一个 <kbd>回车</kbd></button>
         </div>
     </div>
@@ -1817,8 +1817,9 @@ function updateSnippetButtons() {
     document.getElementById('btnNextSnippet').disabled = neighbouringSnippet(1) === null;
     const rejected = !currentScore().confirmed;
     const button = document.getElementById('btnSnippetReject');
-    button.textContent = rejected ? '✓ 恢复为进球' : '✕ 这不是进球';
-    button.title = rejected ? '这个进球的确认被取消了，点一下恢复' : '取消这个进球的确认，直接看下一个';
+    // The words only: the key shown next to them on the button stays
+    document.getElementById('btnSnippetRejectText').textContent = rejected ? '✓ 恢复为进球' : '✕ 这不是进球';
+    button.title = rejected ? '这个进球的确认被取消了，按 X 或点一下恢复' : '取消这个进球的确认，直接看下一个 (X)';
 }
 
 function rejectSnippet() {
@@ -2023,6 +2024,10 @@ document.addEventListener('keydown', event => {
     } else if (event.key === ' ') {
         event.preventDefault();
         replaySnippet();
+    } else if (!event.repeat && (event.key === 'x' || event.key === 'X')) {
+        // The ✕ of the button. Held down, the key must not reject one score after the other
+        event.preventDefault();
+        rejectSnippet();
     }
 });
 
