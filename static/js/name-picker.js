@@ -19,7 +19,7 @@ function createNamePicker(options) {
     // Enter that took a name counts as "nothing more to type here": onEnter is called as well
     const advanceOnPick = !!options.advanceOnPick;
     // Once a name is taken, the field lets go of the keyboard: what is around it takes keys of its
-    // own (a window in which Enter means "on to the next"). Taken with the mouse too
+    // own (a window in which the arrow keys go from one clip to the next). Taken with the mouse too
     const blurOnPick = !!options.blurOnPick;
     const getNames = options.names || function () { return []; };
     const onChange = options.onChange || function () {};
